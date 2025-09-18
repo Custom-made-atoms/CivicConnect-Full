@@ -30,7 +30,13 @@ app.add_middleware(
 # CORS middleware - Configure for production
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Replace with your frontend domains in production
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173", 
+        "http://192.168.1.103:5173",
+        "http://localhost:3000",
+        "*"  # Allow all for development
+    ],  # Replace with your frontend domains in production
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allow_headers=["*"],
@@ -87,6 +93,18 @@ async def health_check():
         "service": "civic-issue-api",
         "timestamp": time.time(),
         "version": "1.0.0"
+    }
+
+@app.get("/api/health/web")
+async def web_health_check():
+    """Health check endpoint specifically for web app."""
+    return {
+        "status": "healthy",
+        "service": "civic-issue-api",
+        "timestamp": time.time(),
+        "version": "1.0.0",
+        "web_compatible": True,
+        "cors_enabled": True
     }
 
 # API info endpoint

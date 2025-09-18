@@ -119,6 +119,33 @@ class UserLogin(BaseModel):
     email: EmailStr
     password: str
 
+class UserRegisterWithRole(BaseModel):
+    """User registration with role schema."""
+    email: EmailStr
+    password: str = Field(..., min_length=6, max_length=100)
+    full_name: str = Field(..., max_length=100)
+    phone: Optional[str] = Field(None, max_length=20)
+    role: Optional[str] = None
+    department: Optional[str] = None
+
+    @validator('password')
+    def validate_password(cls, v):
+        if len(v) < 6:
+            raise ValueError('Password must be at least 6 characters long')
+        if not re.search(r'[A-Za-z]', v):
+            raise ValueError('Password must contain at least one letter')
+        return v
+
+    @validator('phone')
+    def validate_phone(cls, v):
+        if v is None or v == "":
+            return v
+        
+        digits_only = re.sub(r'\D', '', v)
+        if len(digits_only) < 10 or len(digits_only) > 15:
+            raise ValueError('Phone number must be between 10-15 digits')
+        
+        return v
 
 class AuthResponse(BaseResponse):
     """Authentication response."""

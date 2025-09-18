@@ -11,6 +11,7 @@ from app.schemas import (
 )
 from typing import Optional
 import logging
+from pydantic import BaseModel
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -87,100 +88,148 @@ def require_roles(allowed_roles: list):
         return current_user
     return role_checker
 
+class UserRegisterWithRole(BaseModel):
+    email: str
+    password: str
+    full_name: str
+    phone: Optional[str] = None
+    role: Optional[str] = None  # 'admin', 'staff', 'supervisor'
+    department: Optional[str] = None
+
+# In your app/routes/auth.py file, ONLY update the register function
+# Find the existing register function and replace it with this:
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-async def register(user_data: UserRegister):
-    """Register a new user."""
+async def register(request: Request):
+    """Register a new user - supports both mobile app and web app."""
     try:
-        # Sign up user in Supabase Auth
+        # Get request body as JSON to handle both mobile and web formats
+        body = await request.json()
+        
+        # Extract common fields (works for both mobile and web)
+        email = body.get("email")
+        password = body.get("password") 
+        full_name = body.get("full_name") or body.get("fullname")  # Web uses 'fullname'
+        phone = body.get("phone")
+        
+        # Web-specific field (ignored by mobile)
+        role = body.get("role")  # This will be None for mobile apps
+        logger.info(f"Received role from request: {role}")  # Debug log
+        logger.info(f"Received request body: {body}")
+        logger.info(f"Extracted email: {email}, role: {role}")
+        if not email or not password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email and password are required"
+            )
+        
+        # Create auth user first
         auth_response = sign_up_user(
-            email=user_data.email,
-            password=user_data.password,
-            metadata={
-                "full_name": user_data.full_name,
-                "phone": user_data.phone
-            }
+            email=email, 
+            password=password,
+            metadata={"full_name": full_name}
         )
         
         if not auth_response.user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User registration failed"
+                detail="Failed to create user account"
             )
         
         user_id = auth_response.user.id
-        access_token = auth_response.session.access_token if auth_response.session else None
         
-        if not access_token:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to generate access token"
-            )
+        # Determine the role to assign
+        assigned_role = "citizen"  # default for mobile app
+        assigned_department = None
         
-        # Clean phone number if provided
-        phone_number = None
-        if user_data.phone:
-            # Remove all non-digit characters and validate
-            import re
-            digits_only = re.sub(r'\D', '', user_data.phone)
-            if len(digits_only) >= 10:
-                phone_number = user_data.phone  # Keep original formatting
+        # If role is provided (from web app), validate and use it
+        if role:
+            logger.info(f"Processing role: {role}")  # Debug log
+            # Map frontend roles to backend roles
+            role_mapping = {
+                'Admin': 'admin',
+                'DepartmentStaff': 'staff', 
+                'FieldSupervisor': 'supervisor'
+            }
+            
+            mapped_role = role_mapping.get(role, role.lower() if isinstance(role, str) else 'citizen')
+            logger.info(f"Mapped role: {mapped_role}")  # Debug log
+            valid_roles = ["admin", "staff", "supervisor", "citizen"]
+            
+            if mapped_role in valid_roles:
+                assigned_role = mapped_role
+                
+                # Assign default department for staff and supervisor roles
+                if assigned_role in ["staff", "supervisor"]:
+                    assigned_department = "Public Works"  # Default department
         
-        # Create profile in profiles table
-        profile_data = {
-            "id": user_id,
-            "full_name": user_data.full_name,
-            "phone": phone_number,  # Use cleaned phone number
-            "role": "citizen"
-        }
+        # Check if profile already exists (in case of retry)
+        existing_profile = get_data("profiles", {"id": user_id})
         
-        try:
-            insert_data("profiles", profile_data)
-        except Exception as profile_error:
-            logger.error(f"Profile creation failed: {str(profile_error)}")
-            # If profile creation fails, we should still return the auth info
-            # since the user was created in Supabase Auth
-        
-        # Get the created profile
-        try:
-            profile = get_data("profiles", {"id": user_id})
-            if profile:
-                profile_response = ProfileResponse(**profile[0])
-            else:
-                # Fallback profile response if database query fails
-                profile_response = ProfileResponse(
-                    id=user_id,
-                    full_name=user_data.full_name,
-                    phone=phone_number,
-                    role="citizen",
-                    department=None,
-                    created_at=auth_response.user.created_at
+        if existing_profile:
+            # Update existing profile
+            profile_data = existing_profile[0]
+            
+            update_fields = {}
+            if not profile_data.get("full_name") and full_name:
+                update_fields["full_name"] = full_name
+            if not profile_data.get("phone") and phone:
+                update_fields["phone"] = phone
+            # Always update role if provided (remove the "if not" condition)
+            if assigned_role != "citizen":  # Only update if non-default role
+                update_fields["role"] = assigned_role
+            if assigned_department and not profile_data.get("department"):
+                update_fields["department"] = assigned_department
+            
+            logger.info(f"Update fields being applied: {update_fields}")
+                
+            if update_fields:
+                updated_profile = update_data("profiles", {"id": user_id}, update_fields)
+                profile_data = updated_profile[0] if updated_profile else profile_data
+            
+            logger.info(f"Assigned role before update: {assigned_role}")
+            logger.info(f"Profile data before update: {profile_data}")
+                
+        else:
+            # Create new profile with role
+            profile_data = {
+                "id": user_id,
+                "full_name": full_name,
+                "phone": phone,
+                "role": assigned_role,
+                "department": assigned_department
+            }
+            
+            profile_result = insert_data("profiles", profile_data)
+            
+            if not profile_result:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to create user profile"
                 )
-        except Exception as e:
-            logger.error(f"Profile fetch failed: {str(e)}")
-            # Fallback profile response
-            profile_response = ProfileResponse(
-                id=user_id,
-                full_name=user_data.full_name,
-                phone=phone_number,
-                role="citizen",
-                department=None,
-                created_at=auth_response.user.created_at
-            )
+            profile_data = profile_result[0]
         
-        logger.info(f"User registered successfully: {user_data.email}")
+        # Check if session exists (user might need email confirmation)
+        if auth_response.session and auth_response.session.access_token:
+            # User can login immediately
+            access_token = auth_response.session.access_token
+            message = f"Registration successful. Account created with {assigned_role} role."
+        else:
+            # User needs email confirmation
+            access_token = "pending_confirmation"
+            message = f"Registration successful. Please check your email to confirm your account. Role assignment ({assigned_role}) will be active after confirmation."
         
         return AuthResponse(
             success=True,
-            message="User registered successfully",
+            message=message,
             access_token=access_token,
-            user=profile_response
+            user=ProfileResponse(**profile_data)
         )
         
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Registration error for {user_data.email}: {str(e)}")
+        logger.error(f"Registration error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Registration failed. Please try again."
