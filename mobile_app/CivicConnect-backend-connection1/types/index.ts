@@ -38,3 +38,19 @@ export interface QuickStats {
   userReports: number;
   communityRank: string;
 }
+
+//sibhi's update
+export interface IssueMarker {
+  id: string;
+  title: string;
+  category: string;
+  location: string;
+  distance: string;
+  upvotes: number;
+  status: 'pending' | 'in-progress' | 'resolved';
+  timestamp: string;
+  coordinates: {
+    lat: number;
+    lng: number;
+  };
+}

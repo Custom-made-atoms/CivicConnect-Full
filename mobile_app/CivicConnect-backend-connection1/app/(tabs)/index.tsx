@@ -191,7 +191,7 @@ export default function HomeScreen() {
               
               <TouchableOpacity 
                 style={[styles.actionButton, { backgroundColor: '#dcfce7' }]}
-                onPress={() => router.push('/(tabs)/reports')}
+                onPress={() => router.push('/(tabs)/my-reports')}
               >
                 <Ionicons name="document-text" size={24} color="#16a34a" />
                 <Text style={[styles.actionText, { color: '#16a34a' }]}>My Reports</Text>
@@ -199,7 +199,7 @@ export default function HomeScreen() {
               
               <TouchableOpacity 
                 style={[styles.actionButton, { backgroundColor: '#fef3c7' }]}
-                onPress={() => router.push('/(tabs)/explore')}
+                onPress={() => router.push('/(tabs)/map')}
               >
                 <Ionicons name="map" size={24} color="#d97706" />
                 <Text style={[styles.actionText, { color: '#d97706' }]}>Explore</Text>

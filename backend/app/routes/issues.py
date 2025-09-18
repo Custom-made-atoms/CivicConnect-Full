@@ -1105,72 +1105,72 @@ async def delete_issue(
         )
 
 
-@router.get("/{issue_id}/votes")
-async def get_issue_votes(
-    issue_id: int,
-    page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
-    current_user: dict = Depends(get_current_user)
-):
-    """Get votes for an issue."""
-    try:
-        # Validate authentication
-        user_id, user_role = _validate_user_authentication(current_user)
+# @router.get("/{issue_id}/votes")
+# async def get_issue_votes(
+#     issue_id: int,
+#     page: int = Query(1, ge=1),
+#     per_page: int = Query(20, ge=1, le=100),
+#     current_user: dict = Depends(get_current_user)
+# ):
+#     """Get votes for an issue."""
+#     try:
+#         # Validate authentication
+#         user_id, user_role = _validate_user_authentication(current_user)
         
-        # Check if issue exists
-        issues = get_data("issues", {"id": issue_id})
-        if not issues:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Issue not found"
-            )
+#         # Check if issue exists
+#         issues = get_data("issues", {"id": issue_id})
+#         if not issues:
+#             raise HTTPException(
+#                 status_code=status.HTTP_404_NOT_FOUND,
+#                 detail="Issue not found"
+#             )
         
-        # Get votes with user details
-        votes, total = get_paginated_data(
-            table="issue_votes",
-            page=page,
-            per_page=per_page,
-            filters={"issue_id": issue_id},
-            select_fields="*, profiles!user_id(full_name)",
-            order_by="-created_at"
-        )
+#         # Get votes with user details
+#         votes, total = get_paginated_data(
+#             table="issue_votes",
+#             page=page,
+#             per_page=per_page,
+#             filters={"issue_id": issue_id},
+#             select_fields="*, profiles!user_id(full_name)",
+#             order_by="-created_at"
+#         )
         
-        # Process votes data
-        processed_votes = []
-        for vote in votes:
-            vote_data = {
-                "issue_id": vote["issue_id"],
-                "user_id": vote["user_id"],
-                "created_at": vote["created_at"],
-                "user_name": vote.get("profiles", {}).get("full_name", "Anonymous") if vote.get("profiles") else "Anonymous"
-            }
-            processed_votes.append(vote_data)
+#         # Process votes data
+#         processed_votes = []
+#         for vote in votes:
+#             vote_data = {
+#                 "issue_id": vote["issue_id"],
+#                 "user_id": vote["user_id"],
+#                 "created_at": vote["created_at"],
+#                 "user_name": vote.get("profiles", {}).get("full_name", "Anonymous") if vote.get("profiles") else "Anonymous"
+#             }
+#             processed_votes.append(vote_data)
         
-        # Pagination
-        total_pages = math.ceil(total / per_page) if total > 0 else 1
-        pagination = PaginationResponse(
-            total=total,
-            page=page,
-            per_page=per_page,
-            total_pages=total_pages,
-            has_next=page < total_pages,
-            has_prev=page > 1
-        )
+#         # Pagination
+#         total_pages = math.ceil(total / per_page) if total > 0 else 1
+#         pagination = PaginationResponse(
+#             total=total,
+#             page=page,
+#             per_page=per_page,
+#             total_pages=total_pages,
+#             has_next=page < total_pages,
+#             has_prev=page > 1
+#         )
         
-        return {
-            "success": True,
-            "votes": processed_votes,
-            "pagination": pagination
-        }
+#         return {
+#             "success": True,
+#             "votes": processed_votes,
+#             "pagination": pagination
+#         }
         
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to get votes for issue {issue_id}: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch votes"
-        )
+#     except HTTPException:
+#         raise
+#     except Exception as e:
+#         logger.error(f"Failed to get votes for issue {issue_id}: {str(e)}")
+#         raise HTTPException(
+#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#             detail="Failed to fetch votes"
+#         )
 
 
 @router.get("/nearby")

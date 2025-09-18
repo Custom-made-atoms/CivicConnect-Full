@@ -1,118 +1,245 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import * as Location from 'expo-location';
+import { useRouter } from 'expo-router';
+import React, { useState, useEffect } from 'react';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MapView, { Marker } from 'react-native-maps';
 
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Input } from '../../components/ui/input';
-import { IssueMarker } from '../../types';
+import { StorageService } from '../../utils/storage';
 
-// Mock data for nearby issues - your original data
-const mockIssues: IssueMarker[] = [
-  {
-    id: '1',
-    title: 'Broken Street Light',
-    category: 'Street Lighting',
-    location: 'Main St & 5th Ave',
-    distance: '0.2 miles',
-    upvotes: 12,
-    status: 'in-progress',
-    timestamp: '2 hours ago',
-    coordinates: { lat: 12.9716, lng: 77.6413 }
-  },
-  {
-    id: '2',
-    title: 'Pothole on Oak Street',
-    category: 'Road & Traffic',
-    location: 'Oak St near Park',
-    distance: '0.5 miles',
-    upvotes: 8,
-    status: 'pending',
-    timestamp: '5 hours ago',
-    coordinates: { lat: 12.9730, lng: 77.6420 }
-  },
-  {
-    id: '3',
-    title: 'Overflowing Trash Bin',
-    category: 'Waste Management',
-    location: 'Central Park Entrance',
-    distance: '0.8 miles',
-    upvotes: 15,
-    status: 'resolved',
-    timestamp: '1 day ago',
-    coordinates: { lat: 12.9700, lng: 77.6400 }
-  },
-  {
-    id: '4',
-    title: 'Water Leak',
-    category: 'Water & Drainage',
-    location: 'Elm St & 3rd Ave',
-    distance: '1.2 miles',
-    upvotes: 6,
-    status: 'pending',
-    timestamp: '3 hours ago',
-    coordinates: { lat: 12.9750, lng: 77.6450 }
-  },
-  {
-    id: '5',
-    title: 'Graffiti on Public Building',
-    category: 'Public Safety',
-    location: 'City Hall',
-    distance: '1.5 miles',
-    upvotes: 4,
-    status: 'in-progress',
-    timestamp: '6 hours ago',
-    coordinates: { lat: 12.9680, lng: 77.6380 }
-  }
-];
+const API_BASE_URL = 'http://192.168.1.103:8000/api'; // Update with your IP
+
+interface IssueMarker {
+  id: string;
+  title: string;
+  category: string;
+  location: string;
+  distance?: number;
+  upvotes: number;
+  status: 'pending' | 'in-progress' | 'resolved';
+  timestamp: string;
+  coordinates: {
+    lat: number;
+    lng: number;
+  };
+  description?: string;
+  citizen_name?: string;
+  image_url?: string;
+}
 
 const categoryColors: { [key: string]: string } = {
-  'Road & Traffic': '#fca5a5',
-  'Water & Drainage': '#93c5fd',
-  'Electricity': '#fde68a',
-  'Waste Management': '#86efac',
-  'Public Safety': '#fdba74',
-  'Street Lighting': '#c4b5fd',
-  'Parks & Recreation': '#6ee7b7',
-  'Public Transport': '#a5b4fc',
-  'Other': '#d1d5db'
+  'roads': '#fca5a5',
+  'water': '#93c5fd',
+  'streetlight': '#fde68a',
+  'waste': '#86efac',
+  'other': '#fdba74'
+};
+
+const categoryLabels: { [key: string]: string } = {
+  'roads': 'Roads & Infrastructure',
+  'water': 'Water & Drainage',
+  'streetlight': 'Street Lighting',
+  'waste': 'Waste Management',
+  'other': 'Other'
 };
 
 const categories = Object.keys(categoryColors);
 
 export default function IssueMapScreen() {
+  const router = useRouter();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const [showCategoryFilter, setShowCategoryFilter] = useState(false);
+  const [issues, setIssues] = useState<IssueMarker[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [userLocation, setUserLocation] = useState<{latitude: number, longitude: number} | null>(null);
+  const [mapRegion, setMapRegion] = useState({
+    latitude: 12.9716, // Default to Bangalore
+    longitude: 77.6413,
+    latitudeDelta: 0.05,
+    longitudeDelta: 0.05,
+  });
 
-  const filteredIssues = mockIssues.filter(issue => {
+  useEffect(() => {
+    getCurrentLocation();
+    loadAllIssues(); // Load all user's issues instead of nearby
+  }, []);
+
+  const getCurrentLocation = async () => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission Denied', 'Location permission is required to show your location');
+        return;
+      }
+
+      const location = await Location.getCurrentPositionAsync({});
+      const userCoords = {
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+      };
+      
+      setUserLocation(userCoords);
+      setMapRegion({
+        ...userCoords,
+        latitudeDelta: 0.02,
+        longitudeDelta: 0.02,
+      });
+    } catch (error) {
+      console.error('Error getting location:', error);
+    }
+  };
+
+  const loadAllIssues = async () => {
+    try {
+      setLoading(true);
+      const token = await StorageService.getAuthToken();
+      
+      if (!token) {
+        Alert.alert('Login Required', 'Please log in to view issues');
+        router.replace('/(auth)/login');
+        return;
+      }
+
+      // Load all user's issues (citizens see their own, others see all)
+      const response = await fetch(`${API_BASE_URL}/issues/`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const transformedIssues: IssueMarker[] = data.issues
+          .filter((issue: any) => issue.latitude && issue.longitude) // Only issues with coordinates
+          .map((issue: any) => ({
+            id: issue.id.toString(),
+            title: issue.title,
+            category: issue.category,
+            location: issue.location_description || `${issue.latitude?.toFixed(4)}, ${issue.longitude?.toFixed(4)}`,
+            upvotes: issue.upvotes,
+            status: issue.status,
+            timestamp: formatTimestamp(issue.created_at),
+            coordinates: {
+              lat: issue.latitude,
+              lng: issue.longitude,
+            },
+            description: issue.description,
+            citizen_name: issue.citizen_name,
+            image_url: issue.image_url,
+          }));
+        
+        setIssues(transformedIssues);
+        
+        // If we have issues, center map on first issue
+        if (transformedIssues.length > 0) {
+          setMapRegion({
+            latitude: transformedIssues[0].coordinates.lat,
+            longitude: transformedIssues[0].coordinates.lng,
+            latitudeDelta: 0.02,
+            longitudeDelta: 0.02,
+          });
+        }
+      } else {
+        console.error('Failed to load issues');
+        setIssues([]);
+      }
+    } catch (error: any) {
+      console.error('Error loading issues:', error);
+      setIssues([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatTimestamp = (timestamp: string) => {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diffInHours = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60));
+    
+    if (diffInHours < 1) return 'Just now';
+    if (diffInHours < 24) return `${diffInHours}h ago`;
+    
+    const diffInDays = Math.floor(diffInHours / 24);
+    if (diffInDays < 7) return `${diffInDays}d ago`;
+    
+    return date.toLocaleDateString();
+  };
+
+  const handleUpvote = async (issueId: string) => {
+    try {
+      const token = await StorageService.getAuthToken();
+      if (!token) {
+        Alert.alert('Login Required', 'Please log in to vote on issues');
+        return;
+      }
+
+      const response = await fetch(`${API_BASE_URL}/issues/${issueId}/vote`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+        },
+      });
+
+      if (response.ok) {
+        // Update local state
+        setIssues(prevIssues => 
+          prevIssues.map(issue => 
+            issue.id === issueId 
+              ? { ...issue, upvotes: issue.upvotes + 1 }
+              : issue
+          )
+        );
+        Alert.alert('Success', 'Vote recorded successfully');
+      } else if (response.status === 400) {
+        Alert.alert('Already Voted', 'You have already voted on this issue');
+      } else {
+        Alert.alert('Error', 'Failed to record vote');
+      }
+    } catch (error) {
+      console.error('Error voting:', error);
+      Alert.alert('Error', 'Failed to record vote');
+    }
+  };
+
+  const filteredIssues = issues.filter(issue => {
     const matchesSearch = issue.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          issue.location.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCategory = selectedCategory === 'all' || issue.category === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
-  // Sort filtered issues to show selected issue first
-  const sortedIssues = React.useMemo(() => {
-    if (!selectedIssue) return filteredIssues;
-    
-    const selectedIssueData = filteredIssues.find(issue => issue.id === selectedIssue);
-    const otherIssues = filteredIssues.filter(issue => issue.id !== selectedIssue);
-    
-    return selectedIssueData ? [selectedIssueData, ...otherIssues] : filteredIssues;
-  }, [filteredIssues, selectedIssue]);
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'pending': return '#dc2626';
+      case 'in-progress': return '#3b82f6';
+      case 'resolved': return '#10b981';
+      default: return '#6b7280';
+    }
+  };
+
+  const getMarkerColor = (status: string) => {
+    switch (status) {
+      case 'pending': return 'red';
+      case 'in-progress': return 'orange';
+      case 'resolved': return 'green';
+      default: return 'gray';
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>Civic Issues Map</Text>
+          <Text style={styles.title}>Your Issues Map</Text>
           <Text style={styles.subtitle}>
-            Explore and track civic issues in your area
+            View all your reported issues on the map
           </Text>
         </View>
 
@@ -168,7 +295,7 @@ export default function IssueMapScreen() {
                       styles.categoryChipText,
                       selectedCategory === category && styles.categoryChipTextActive
                     ]}>
-                      {category}
+                      {categoryLabels[category]}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -177,7 +304,7 @@ export default function IssueMapScreen() {
           </CardContent>
         </Card>
 
-        {/* Map Section - Fixed Height */}
+        {/* Map Section */}
         <Card style={styles.mapCard}>
           <CardHeader>
             <CardTitle style={styles.mapTitle}>
@@ -189,12 +316,8 @@ export default function IssueMapScreen() {
             <View style={styles.mapContainer}>
               <MapView
                 style={styles.map}
-                initialRegion={{
-                  latitude: 12.9716,
-                  longitude: 77.6413,
-                  latitudeDelta: 0.05,
-                  longitudeDelta: 0.05,
-                }}
+                region={mapRegion}
+                onRegionChangeComplete={setMapRegion}
                 showsUserLocation={true}
                 showsMyLocationButton={true}
                 scrollEnabled={true}
@@ -202,7 +325,6 @@ export default function IssueMapScreen() {
                 pitchEnabled={true}
                 rotateEnabled={true}
               >
-                {/* Individual Markers with Custom Colors */}
                 {filteredIssues.map((issue) => (
                   <Marker
                     key={issue.id}
@@ -211,11 +333,8 @@ export default function IssueMapScreen() {
                       longitude: issue.coordinates.lng,
                     }}
                     title={issue.title}
-                    description={`${issue.category} • ${issue.status} • ${issue.upvotes} upvotes`}
-                    pinColor={
-                      issue.status === 'pending' ? 'red' :
-                      issue.status === 'in-progress' ? 'orange' : 'green'
-                    }
+                    description={`${categoryLabels[issue.category]} • ${issue.status} • ${issue.upvotes} upvotes`}
+                    pinColor={getMarkerColor(issue.status)}
                     onPress={() => setSelectedIssue(issue.id)}
                   />
                 ))}
@@ -230,7 +349,7 @@ export default function IssueMapScreen() {
                     <Text style={styles.legendText}>Pending</Text>
                   </View>
                   <View style={styles.legendItem}>
-                    <View style={[styles.legendDot, { backgroundColor: '#FF8C00' }]} />
+                    <View style={[styles.legendDot, { backgroundColor: '#3b82f6' }]} />
                     <Text style={styles.legendText}>In Progress</Text>
                   </View>
                   <View style={styles.legendItem}>
@@ -239,6 +358,14 @@ export default function IssueMapScreen() {
                   </View>
                 </View>
               </View>
+
+              {/* Refresh Button */}
+              <TouchableOpacity 
+                style={styles.refreshButton}
+                onPress={loadAllIssues}
+              >
+                <Ionicons name="refresh" size={20} color="#3b82f6" />
+              </TouchableOpacity>
             </View>
           </CardContent>
         </Card>
@@ -246,67 +373,83 @@ export default function IssueMapScreen() {
         {/* Issues List */}
         <Card style={{ marginTop: 16 }}>
           <CardHeader>
-            <CardTitle>Nearby Issues ({filteredIssues.length})</CardTitle>
+            <CardTitle>Your Issues ({filteredIssues.length})</CardTitle>
           </CardHeader>
           <CardContent style={styles.issuesListContent}>
-            <ScrollView style={styles.issuesList} nestedScrollEnabled>
-              {sortedIssues.map((issue) => (
-                <TouchableOpacity
-                  key={issue.id}
-                  style={[
-                    styles.issueItem,
-                    selectedIssue === issue.id && styles.issueItemSelected
-                  ]}
-                  onPress={() => setSelectedIssue(selectedIssue === issue.id ? null : issue.id)}
-                >
-                  <View style={styles.issueHeader}>
-                    <View style={styles.issueTitleContainer}>
-                      <Text style={styles.issueTitle}>{issue.title}</Text>
-                      <View style={[
-                        styles.statusBadge,
-                        { backgroundColor: categoryColors[issue.category] }
-                      ]}>
-                        <Text style={styles.statusText}>{issue.category}</Text>
+            {loading ? (
+              <View style={styles.loadingContainer}>
+                <Text style={styles.loadingText}>Loading your issues...</Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.issuesList} nestedScrollEnabled>
+                {filteredIssues.map((issue) => (
+                  <TouchableOpacity
+                    key={issue.id}
+                    style={[
+                      styles.issueItem,
+                      selectedIssue === issue.id && styles.issueItemSelected
+                    ]}
+                    onPress={() => setSelectedIssue(selectedIssue === issue.id ? null : issue.id)}
+                  >
+                    <View style={styles.issueHeader}>
+                      <View style={styles.issueTitleContainer}>
+                        <Text style={styles.issueTitle}>{issue.title}</Text>
+                        <View style={[
+                          styles.statusBadge,
+                          { backgroundColor: categoryColors[issue.category] }
+                        ]}>
+                          <Text style={styles.statusText}>{categoryLabels[issue.category]}</Text>
+                        </View>
                       </View>
+                      <View style={[
+                        styles.statusIndicator,
+                        { backgroundColor: getStatusColor(issue.status) }
+                      ]} />
                     </View>
-                    <View style={[
-                      styles.statusIndicator,
-                      { backgroundColor: 
-                        issue.status === 'pending' ? '#dc2626' :
-                        issue.status === 'in-progress' ? '#3b82f6' : '#10b981'
-                      }
-                    ]} />
+
+                    <Text style={styles.issueLocation}>
+                      <Ionicons name="location-outline" size={14} color="#6b7280" />
+                      {' '}{issue.location}
+                    </Text>
+
+                    <View style={styles.issueFooter}>
+                      <Text style={styles.issueStatus}>
+                        Status: {issue.status.replace('-', ' ').toUpperCase()}
+                      </Text>
+                      <TouchableOpacity 
+                        style={styles.issueStats}
+                        onPress={() => handleUpvote(issue.id)}
+                      >
+                        <Ionicons name="arrow-up" size={14} color="#10b981" />
+                        <Text style={styles.upvotes}>{issue.upvotes}</Text>
+                      </TouchableOpacity>
+                      <Text style={styles.timestamp}>{issue.timestamp}</Text>
+                    </View>
+
+                    {selectedIssue === issue.id && (
+                      <View style={styles.issueDetails}>
+                        <Text style={styles.detailLabel}>Description: {issue.description}</Text>
+                        {issue.image_url && (
+                          <Text style={styles.detailLabel}>📷 Photo attached</Text>
+                        )}
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ))}
+                
+                {filteredIssues.length === 0 && !loading && (
+                  <View style={styles.emptyState}>
+                    <Ionicons name="map-outline" size={48} color="#d1d5db" />
+                    <Text style={styles.emptyTitle}>No issues found</Text>
+                    <Text style={styles.emptyMessage}>
+                      {searchTerm || selectedCategory !== 'all' 
+                        ? "Try adjusting your search or filters" 
+                        : "No issues with location data yet"}
+                    </Text>
                   </View>
-
-                  <Text style={styles.issueLocation}>
-                    <Ionicons name="location-outline" size={14} color="#6b7280" />
-                    {' '}{issue.location}
-                  </Text>
-
-                  <View style={styles.issueFooter}>
-                    <Text style={styles.issueDistance}>{issue.distance}</Text>
-                    <View style={styles.issueStats}>
-                      <Ionicons name="arrow-up" size={14} color="#10b981" />
-                      <Text style={styles.upvotes}>{issue.upvotes}</Text>
-                    </View>
-                    <Text style={styles.timestamp}>{issue.timestamp}</Text>
-                  </View>
-
-                  {selectedIssue === issue.id && (
-                    <View style={styles.issueDetails}>
-                      <Text style={styles.detailLabel}>Status: {issue.status}</Text>
-                      <Text style={styles.detailLabel}>Category: {issue.category}</Text>
-                      <Button 
-                        title="View Details"
-                        onPress={() => {
-                          console.log(`View details for issue: ${issue.id}`);
-                        }}
-                      />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+                )}
+              </ScrollView>
+            )}
           </CardContent>
         </Card>
 
@@ -314,14 +457,14 @@ export default function IssueMapScreen() {
         <View style={styles.statsContainer}>
           <Card style={styles.statCard}>
             <CardContent style={styles.statContent}>
-              <Text style={styles.statNumber}>{mockIssues.length}</Text>
+              <Text style={styles.statNumber}>{issues.length}</Text>
               <Text style={styles.statLabel}>Total Issues</Text>
             </CardContent>
           </Card>
           <Card style={styles.statCard}>
             <CardContent style={styles.statContent}>
               <Text style={[styles.statNumber, { color: '#10b981' }]}>
-                {mockIssues.filter(i => i.status === 'resolved').length}
+                {issues.filter(i => i.status === 'resolved').length}
               </Text>
               <Text style={styles.statLabel}>Resolved</Text>
             </CardContent>
@@ -329,7 +472,7 @@ export default function IssueMapScreen() {
           <Card style={styles.statCard}>
             <CardContent style={styles.statContent}>
               <Text style={[styles.statNumber, { color: '#3b82f6' }]}>
-                {mockIssues.filter(i => i.status === 'in-progress').length}
+                {issues.filter(i => i.status === 'in-progress').length}
               </Text>
               <Text style={styles.statLabel}>In Progress</Text>
             </CardContent>
@@ -423,11 +566,11 @@ const styles = StyleSheet.create({
     color: '#ffffff',
   },
   mapCard: {
-    height: 350, // Fixed height for the map card
+    height: 350,
   },
   mapCardContent: {
     flex: 1,
-    padding: 0, // Remove default padding for map
+    padding: 0,
   },
   mapTitle: {
     flexDirection: 'row',
@@ -444,7 +587,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     borderRadius: 8,
     overflow: 'hidden',
-    backgroundColor: '#e5e7eb', // Fallback color while map loads
+    backgroundColor: '#e5e7eb',
   },
   map: {
     width: '100%',
@@ -457,6 +600,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.95)',
     padding: 12,
     borderRadius: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  refreshButton: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    padding: 8,
+    borderRadius: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
@@ -491,6 +647,14 @@ const styles = StyleSheet.create({
   },
   issuesList: {
     maxHeight: 400,
+  },
+  loadingContainer: {
+    padding: 32,
+    alignItems: 'center',
+  },
+  loadingText: {
+    fontSize: 16,
+    color: '#6b7280',
   },
   issueItem: {
     padding: 16,
@@ -545,7 +709,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  issueDistance: {
+  issueStatus: {
     fontSize: 12,
     color: '#9ca3af',
   },
@@ -574,6 +738,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#6b7280',
     marginBottom: 4,
+  },
+  emptyState: {
+    alignItems: 'center',
+    padding: 32,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#030213',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  emptyMessage: {
+    fontSize: 14,
+    color: '#6b7280',
+    textAlign: 'center',
   },
   statsContainer: {
     flexDirection: 'row',
